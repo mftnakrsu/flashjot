@@ -533,19 +533,23 @@ fn inbox_order(n: &NoteMeta) -> (i64, u32) {
 
 /// Tasks from quick-box text that starts with "[]" or "[ ]"; `None` when it doesn't, so the
 /// text is saved as an Inbox note instead. Every non-empty line becomes one task, without a
-/// leading "- [ ] ", "[ ] ", "[] " or "- ".
+/// leading "- [ ]", "[ ]", "[]" (space optional) or "- ".
 pub fn parse_tasks(text: &str) -> Option<Vec<String>> {
-    // A marker counts only when a space or the end of the line follows it.
-    fn strip<'a>(s: &'a str, marker: &str) -> Option<&'a str> {
-        s.strip_prefix(marker).filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+    // A box marker needs nothing after it ("[]milk" is a task); a bare "-" counts only when a
+    // space or the end of the line follows it, so "-5 derece" keeps its minus sign.
+    fn strip_box(s: &str) -> Option<&str> {
+        ["- [ ]", "[ ]", "[]"].iter().find_map(|m| s.strip_prefix(m))
+    }
+    fn strip_dash(s: &str) -> Option<&str> {
+        s.strip_prefix('-').filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
     }
     let first = text.trim_start();
-    strip(first, "[]").or_else(|| strip(first, "[ ]"))?;
+    first.strip_prefix("[]").or_else(|| first.strip_prefix("[ ]"))?;
     let tasks = text
         .lines()
         .filter_map(|line| {
             let line = line.trim_start();
-            let rest = ["- [ ]", "[ ]", "[]", "-"].iter().find_map(|m| strip(line, m)).unwrap_or(line);
+            let rest = strip_box(line).or_else(|| strip_dash(line)).unwrap_or(line);
             let rest = rest.trim();
             (!rest.is_empty()).then(|| rest.to_string())
         })
@@ -1057,7 +1061,8 @@ mod tests {
     fn parse_tasks_needs_the_prefix() {
         assert_eq!(parse_tasks("milk"), None);
         assert_eq!(parse_tasks("[x] milk"), None);
-        assert_eq!(parse_tasks("[]milk"), None);
+        assert_eq!(parse_tasks("[]milk"), Some(vec!["milk".to_string()]));
+        assert_eq!(parse_tasks("[ ]milk"), Some(vec!["milk".to_string()]));
         assert_eq!(parse_tasks("[] milk"), Some(vec!["milk".to_string()]));
         assert_eq!(parse_tasks("  [ ] milk  "), Some(vec!["milk".to_string()]));
         assert_eq!(parse_tasks("[]"), Some(vec![]));
@@ -1067,6 +1072,12 @@ mod tests {
     fn parse_tasks_makes_one_task_per_line() {
         let got = parse_tasks("[] süt al\n\nekmek\n- [ ] Ali'yi ara\n- yumurta\n[] -5 derece").unwrap();
         assert_eq!(got, ["süt al", "ekmek", "Ali'yi ara", "yumurta", "-5 derece"]);
+    }
+
+    #[test]
+    fn parse_tasks_takes_stacked_boxes_without_spaces() {
+        let got = parse_tasks("[]kalman + lstm \n[]kalman+gru\n[]kalman + attention\n[]kalman + rl").unwrap();
+        assert_eq!(got, ["kalman + lstm", "kalman+gru", "kalman + attention", "kalman + rl"]);
     }
 
     #[test]
